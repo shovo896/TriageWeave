@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS benchmark_runs (
 CREATE INDEX IF NOT EXISTS idx_dataset_split ON dataset_samples(split);
 CREATE INDEX IF NOT EXISTS idx_triage_variant_time ON triage_logs(model_variant, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_benchmark_time ON benchmark_runs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS response_cache (
+    cache_key TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    generated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS triage_cache_audit (
+    log_id INTEGER PRIMARY KEY REFERENCES triage_logs(id) ON DELETE CASCADE,
+    cache_key TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    generated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cache_history ON triage_cache_audit(namespace, cache_key, generated_at DESC);
 """
 
 
