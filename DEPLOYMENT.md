@@ -1,9 +1,14 @@
 # Frontend and deployment
 
 The lightweight frontend is served by FastAPI at `/`. It uses plain HTML, CSS,
-and JavaScript, so there is no Node build or separate frontend server. It calls
-the existing triage and feedback endpoints on the same origin. Start locally
-with `./run_api.ps1`, then visit http://127.0.0.1:8000/.
+and JavaScript, so there is no Node build or separate frontend server. Start
+locally with `./run_api.ps1`, then visit http://127.0.0.1:8000/.
+
+Customer channels create tickets through `POST /api/v1/tickets` with
+`{"customer_message":"..."}`. Agents open the inbox; they never retype the
+customer message. Select a ticket to see its message and latest analysis in one
+place. Unprocessed tickets have an **Analyze ticket** action. Feedback is linked
+to that analysis. Existing analysis logs appear once as legacy inbox tickets.
 
 The GitHub Actions workflow runs the Python tests, Python syntax check, and
 JavaScript syntax check and builds the Docker image on pull requests and pushes to `main`. After a passing

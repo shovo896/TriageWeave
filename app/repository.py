@@ -70,6 +70,43 @@ def count_dataset_samples(conn: sqlite3.Connection) -> dict[str, int]:
 
 # ---------- Triage Logs ----------
 
+def create_support_ticket(conn: sqlite3.Connection, message: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO support_tickets (customer_message) VALUES (:message)",
+        {"message": message.strip()},
+    )
+    return int(cur.lastrowid)
+
+
+def list_support_tickets(conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
+    rows = conn.execute("""
+        SELECT t.id, t.customer_message, t.source, t.created_at, t.latest_log_id,
+               l.category, l.sentiment, l.urgency, l.summary, v.labels AS verified_labels
+        FROM support_tickets t
+        LEFT JOIN triage_logs l ON l.id = t.latest_log_id
+        LEFT JOIN verified_labels v ON v.ticket_text = t.customer_message
+        ORDER BY t.id DESC LIMIT :limit
+    """, {"limit": limit}).fetchall()
+    return [{**dict(row), "verified_labels": json.loads(row["verified_labels"] or "{}")}
+            for row in rows]
+
+
+def get_support_ticket(conn: sqlite3.Connection, ticket_id: int) -> dict[str, Any] | None:
+    row = conn.execute("""
+        SELECT t.id, t.customer_message, t.source, t.created_at, t.latest_log_id,
+               l.category, l.sentiment, l.urgency, l.summary, v.labels AS verified_labels
+        FROM support_tickets t
+        LEFT JOIN triage_logs l ON l.id = t.latest_log_id
+        LEFT JOIN verified_labels v ON v.ticket_text = t.customer_message
+        WHERE t.id = :id
+    """, {"id": ticket_id}).fetchone()
+    return {**dict(row), "verified_labels": json.loads(row["verified_labels"] or "{}") } if row else None
+
+
+def set_ticket_result(conn: sqlite3.Connection, ticket_id: int, log_id: int) -> None:
+    conn.execute("UPDATE support_tickets SET latest_log_id = :log WHERE id = :id",
+                 {"log": log_id, "id": ticket_id})
+
 def save_triage_log(
     conn: sqlite3.Connection, ticket_text: str, prediction: dict[str, Any], model_path: str
 ) -> int:

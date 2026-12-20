@@ -11,6 +11,23 @@ class TicketRequest(BaseModel):
     ticket_text: str = Field(..., min_length=5, max_length=2000)
 
 
+class IncomingTicket(BaseModel):
+    customer_message: str = Field(..., min_length=5, max_length=2000)
+
+
+class InboxTicket(BaseModel):
+    id: int
+    customer_message: str
+    source: str
+    created_at: str
+    latest_log_id: int | None = None
+    category: str | None = None
+    sentiment: str | None = None
+    urgency: str | None = None
+    summary: str | None = None
+    verified_labels: dict[str, str] = Field(default_factory=dict)
+
+
 class FeedbackRequest(BaseModel):
     model_config = {"extra": "forbid"}
     category: CategoryType | None = None

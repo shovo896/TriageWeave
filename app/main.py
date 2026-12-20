@@ -7,9 +7,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import get_connection, init_db
-from app.repository import count_dataset_samples, count_triage_logs, save_triage_log
+from app.repository import (count_dataset_samples, count_triage_logs, save_triage_log,
+                            create_support_ticket, list_support_tickets, get_support_ticket, set_ticket_result)
 from app.model_loader import QwenTriageEngine
-from app.schemas import FeedbackRequest, HealthResponse, TicketRequest, TriageResponse
+from app.schemas import FeedbackRequest, HealthResponse, TicketRequest, TriageResponse, IncomingTicket, InboxTicket
 from app.cache import ResponseCache
 from app.service import TriageService
 
@@ -75,6 +76,41 @@ def triage(payload: TicketRequest, request: Request):
         return TriageResponse(log_id=log_id, response_time_ms=round((time.perf_counter() - started) * 1000, 2), **output)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Inference failed: {exc}") from exc
+
+
+@app.post("/api/v1/tickets", response_model=InboxTicket, status_code=201)
+def receive_ticket(payload: IncomingTicket):
+    """Customer channel or integration posts the incoming message here."""
+    with get_connection() as conn:
+        ticket_id = create_support_ticket(conn, payload.customer_message)
+        return InboxTicket(**get_support_ticket(conn, ticket_id))
+
+
+@app.get("/api/v1/tickets", response_model=list[InboxTicket])
+def inbox(limit: int = 50):
+    with get_connection() as conn:
+        return [InboxTicket(**row) for row in list_support_tickets(conn, max(1, min(limit, 100)))]
+
+
+@app.get("/api/v1/tickets/{ticket_id}", response_model=InboxTicket)
+def ticket_detail(ticket_id: int):
+    with get_connection() as conn:
+        ticket = get_support_ticket(conn, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return InboxTicket(**ticket)
+
+
+@app.post("/api/v1/tickets/{ticket_id}/triage", response_model=TriageResponse)
+def triage_inbox_ticket(ticket_id: int, request: Request):
+    with get_connection() as conn:
+        ticket = get_support_ticket(conn, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    result = triage(TicketRequest(ticket_text=ticket["customer_message"]), request)
+    with get_connection() as conn:
+        set_ticket_result(conn, ticket_id, result.log_id)
+    return result
 
 
 @app.get("/api/v1/learning")

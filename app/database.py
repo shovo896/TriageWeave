@@ -105,6 +105,15 @@ CREATE TABLE IF NOT EXISTS verified_labels (
     labels TEXT NOT NULL,
     feedback_id INTEGER NOT NULL REFERENCES feedback_events(id)
 );
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_message TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'api',
+    latest_log_id INTEGER REFERENCES triage_logs(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_recent ON support_tickets(id DESC);
 """
 
 
@@ -130,3 +139,14 @@ def get_connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 def init_db(db_path: Path | None = None) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        # Show previously processed customer messages in the new inbox once.
+        conn.execute("""
+            INSERT INTO support_tickets (customer_message, source, latest_log_id)
+            SELECT l.ticket_text, 'legacy', MAX(l.id)
+            FROM triage_logs l
+            WHERE NOT EXISTS (
+                SELECT 1 FROM support_tickets t
+                WHERE t.customer_message = l.ticket_text
+            )
+            GROUP BY l.ticket_text
+        """)
