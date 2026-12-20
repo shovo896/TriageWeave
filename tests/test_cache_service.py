@@ -15,9 +15,14 @@ class FakeEngine:
     def __init__(self):
         self.revision = self.calls = self.trained = self.slept = 0
         self.valid = True
+        self.model_version = 1
 
     def cache_namespace(self):
-        return f"teacher-v1:{self.revision}"
+        return f"teacher-v{self.model_version}"
+
+    def relabel_cached(self, ticket, output):
+        output["continual_learning"] = {"trained": False, "prediction_revision": self.revision}
+        return output
 
     def predict(self, ticket, *, learn=True):
         time.sleep(0.01)
@@ -105,9 +110,17 @@ class CacheTests(unittest.TestCase):
 
     def test_model_revision_invalidates_all_layers(self):
         self.log(self.service.predict("Duplicate charge"))
-        self.engine.revision += 1
+        self.engine.model_version += 1
         output = self.service.predict("Duplicate charge")
         self.assertFalse(output["cache"]["hit"])
+
+    def test_sleep_uses_current_student_without_discarding_teacher_cache(self):
+        self.service.predict("Duplicate charge")
+        self.engine.sleep_learn()
+        output = self.service.predict("Duplicate charge")
+        self.assertTrue(output["cache"]["hit"])
+        self.assertEqual(output["continual_learning"]["prediction_revision"], self.engine.revision)
+        self.assertEqual(self.engine.calls, 1)
 
     def test_simultaneous_identical_misses_generate_once(self):
         with ThreadPoolExecutor(max_workers=6) as pool:

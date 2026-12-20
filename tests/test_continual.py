@@ -160,12 +160,18 @@ class ContinualTests(unittest.TestCase):
         engine.model_path, engine.model_variant = "test-teacher", "test"
         engine.tokenizer, engine.model = Tokenizer(), Teacher()
         engine._lock, engine.learner = threading.Lock(), self.learner()
+        engine._tokenizer_lock = threading.Lock()
         before = engine.model.embedding.weight.detach().clone()
         result = engine.predict("Duplicate charge")
         self.assertTrue(result["continual_learning"]["trained"])
         self.assertEqual(engine.learner.samples_seen, 1)
         self.assertTrue(torch.equal(before, engine.model.embedding.weight))
         self.assertIsNone(engine.model.embedding.weight.grad)
+        count = engine.learner.samples_seen
+        cached = engine.relabel_cached("Duplicate charge", dict(result))
+        self.assertFalse(cached["continual_learning"]["trained"])
+        self.assertEqual(engine.learner.samples_seen, count)
+        self.assertEqual(cached["continual_learning"]["prediction_revision"], engine.learner.updates)
         database = Path(self.temp.name) / "test.db"
         init_db(database)
         with get_connection(database) as conn:

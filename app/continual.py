@@ -130,7 +130,8 @@ class ContinualLearner:
             confidence = {name: float(value) for name, (value, _) in scores.items()}
             use_student = len(self.memory) >= self.min_samples and min(confidence.values()) >= self.confidence
             return dict(trained=False, prediction_source="continual" if use_student else "qwen",
-                        student_labels=labels, student_confidence=confidence)
+                        student_labels=labels, student_confidence=confidence,
+                        prediction_revision=self.updates)
 
     def _train_batch(self, batch):
         x = torch.stack([row["features"] for row in batch])

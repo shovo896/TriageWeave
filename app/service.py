@@ -61,6 +61,7 @@ class TriageService:
             payload["teacher_result"] = TriageResult.model_validate(payload["teacher_result"])
         original_ms = payload["latency_ms"]
         if hit:
+            payload = self.engine.relabel_cached(ticket, payload)
             payload["continual_learning"] = {
                 **payload.get("continual_learning", {}), "trained": False,
                 "skip_reason": "cache_hit", "latency_ms": 0,

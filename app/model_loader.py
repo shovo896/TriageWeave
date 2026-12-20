@@ -102,6 +102,7 @@ class QwenTriageEngine:
              settings.continual_min_samples, settings.continual_confidence, continual_enabled, "cache-v1"]
         ).encode()).hexdigest()
         self._lock = threading.Lock()  # Prevents CPU thread thrashing under concurrent API calls
+        self._tokenizer_lock = threading.Lock()
         self.learner = None
         if continual_enabled:
             dimension = self.model.get_input_embeddings().embedding_dim
@@ -121,8 +122,33 @@ class QwenTriageEngine:
         return self.learner.status() if self.learner else {"enabled": False}
 
     def cache_namespace(self):
-        revision = self.learner.status()["training_updates"] if self.learner else 0
-        return f"{self._cache_identity}:{revision}"
+        # Cache expensive teacher generation; recompute cheap student labels on hits.
+        return self._cache_identity
+
+    def _ticket_features(self, ticket_text):
+        with self._tokenizer_lock:
+            ticket_inputs = self.tokenizer(ticket_text, return_tensors="pt", truncation=True, max_length=512)
+        with torch.no_grad():
+            embeddings = self.model.get_input_embeddings()(ticket_inputs["input_ids"])
+            mask = ticket_inputs["attention_mask"].unsqueeze(-1)
+            return ((embeddings * mask).sum(1) / mask.sum(1).clamp_min(1))[0]
+
+    def relabel_cached(self, ticket_text, output):
+        teacher = output.get("teacher_result") or output["result"]
+        output["result"] = teacher.model_copy(deep=True)
+        learning = {"enabled": self.learner is not None, "trained": False,
+                    "prediction_source": "qwen", "skip_reason": "cache_hit"}
+        if self.learner is not None:
+            try:
+                features = self._ticket_features(ticket_text)
+                learning.update(self.learner.infer(features))
+                if learning["prediction_source"] == "continual":
+                    output["result"] = teacher.model_copy(update=learning["student_labels"])
+            except Exception:
+                logging.getLogger(__name__).exception("Cached student inference failed; using saved teacher labels")
+                learning["error"] = "student_inference_failed"
+        output["continual_learning"] = learning
+        return output
 
     def sleep_learn(self):
         with self._lock:
@@ -156,7 +182,8 @@ class QwenTriageEngine:
             add_generation_prompt=True,
             enable_thinking=False,
         )
-        inputs = self.tokenizer(prompt, return_tensors="pt")
+        with self._tokenizer_lock:
+            inputs = self.tokenizer(prompt, return_tensors="pt")
         input_len = inputs["input_ids"].shape[1]
 
         with torch.inference_mode():
@@ -183,15 +210,11 @@ class QwenTriageEngine:
             learning_start = time.perf_counter()
             try:
                 # Frozen embeddings provide features; gradients update only the small student.
-                ticket_inputs = self.tokenizer(ticket_text, return_tensors="pt", truncation=True, max_length=512)
-                with torch.no_grad():
-                    embeddings = self.model.get_input_embeddings()(ticket_inputs["input_ids"])
-                    mask = ticket_inputs["attention_mask"].unsqueeze(-1)
-                    features = (embeddings * mask).sum(1) / mask.sum(1).clamp_min(1)
+                features = self._ticket_features(ticket_text)
                 if learn:
-                    learning.update(self.learner.process(features[0], ticket_text, teacher_result.model_dump()))
+                    learning.update(self.learner.process(features, ticket_text, teacher_result.model_dump()))
                 else:
-                    learning.update(self.learner.infer(features[0]))
+                    learning.update(self.learner.infer(features))
                     learning["skip_reason"] = "cache_refresh"
                 if learning["prediction_source"] == "continual":
                     result = result.model_copy(update=learning["student_labels"])
