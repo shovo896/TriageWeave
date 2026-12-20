@@ -119,13 +119,13 @@ scripts/             Pruning, benchmark, and VM helper scripts
 
 The frontend has **no Node build step** and is served by FastAPI at `/`. SQLite requires no separate database service.
 
-## More detail
+## Deployment
 
-- [Feedback and corrections](FEEDBACK.md)
-- [Continual learning](CONTINUAL_LEARNING.md)
-- [Three-layer caching](CACHING.md)
-- [Frontend and deployment](DEPLOYMENT.md)
-- [Oracle VM deployment guide](ORACLE_DEPLOYMENT.md)
+The Docker image runs the API and frontend together on one worker. Set `ADMIN_PASSWORD` and keep SQLite, learner checkpoints, and the Hugging Face cache on persistent storage. For HTTPS, set `AUTH_COOKIE_SECURE=true`. The GitHub Actions workflow tests the app and builds the image; it triggers Render only when the `RENDER_DEPLOY_HOOK_URL` repository secret is configured. The included `render.yaml` is an optional starting point for a Render web service.
+
+For local use, `run_api.ps1` binds to `127.0.0.1:8000`.
+
+## Tests
 
 Run the automated checks with:
 
