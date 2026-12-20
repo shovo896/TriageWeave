@@ -52,7 +52,8 @@ class FeedbackManager:
             ticket = log["ticket_text"].strip()
             current = conn.execute("SELECT * FROM verified_labels WHERE ticket_text = :ticket", {"ticket": ticket}).fetchone()
             merged = json.loads(current["labels"]) if current else {}
-            changes = {name: log[name] for name in FIELDS} if feedback.is_correct else feedback.model_dump(exclude_none=True, exclude={"is_correct"})
+            changes = ({name: merged.get(name, log[name]) for name in FIELDS}
+                       if feedback.is_correct else feedback.model_dump(exclude_none=True, exclude={"is_correct"}))
             labels = {**merged, **changes}
             if current is None or labels != merged:
                 cursor = conn.execute(

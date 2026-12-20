@@ -50,7 +50,7 @@ class FeedbackTests(unittest.TestCase):
     def test_later_confirmation_merges_and_replaces_partial_labels(self):
         self.manager.submit(1, FeedbackRequest(category="refund"))
         result = self.manager.submit(1, FeedbackRequest(is_correct=True))
-        self.assertEqual(result["verified_labels"], dict(category="technical", sentiment="negative", urgency="high"))
+        self.assertEqual(result["verified_labels"], dict(category="refund", sentiment="negative", urgency="high"))
         self.assertEqual(self.learner.memory[0]["mask"], [1, 1, 1])
 
     def test_pending_training_replayed_after_failure(self):

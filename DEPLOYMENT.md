@@ -23,6 +23,9 @@ downloads the model and can take several minutes; later restarts use the disk
 cache. Set a Render deploy hook for that service in GitHub's repository secret
 `RENDER_DEPLOY_HOOK_URL` after creating it.
 
+Render's persistent disks require a paid web service. The chosen instance also
+needs enough memory for the CPU model; verify capacity before deploying.
+
 The app is bound to localhost by `run_api.ps1` for local use. The Docker
 container binds to all interfaces for Render. Before exposing customer tickets
 and feedback publicly, add authentication and access controls; this prototype
