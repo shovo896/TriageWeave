@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import time
 from fastapi import FastAPI, HTTPException, Request
 
 from app.config import settings
@@ -6,6 +7,8 @@ from app.database import get_connection, init_db
 from app.repository import count_dataset_samples, count_triage_logs, save_triage_log
 from app.model_loader import QwenTriageEngine
 from app.schemas import HealthResponse, TicketRequest, TriageResponse
+from app.cache import ResponseCache
+from app.service import TriageService
 
 
 @asynccontextmanager
@@ -16,9 +19,19 @@ async def lifespan(app: FastAPI):
         model_variant=settings.model_variant,
         continual_enabled=settings.continual_enabled,
     )
+    service = None
     try:
+        service = TriageService(
+            app.state.engine,
+            ResponseCache(settings.db_path, ttl=settings.cache_ttl_seconds, stale_ttl=settings.cache_stale_seconds),
+            sleep_enabled=settings.sleep_enabled, idle_seconds=settings.sleep_idle_seconds,
+            interval_seconds=settings.sleep_interval_seconds,
+        )
+        app.state.service = service
         yield
     finally:
+        if service is not None:
+            service.close()
         app.state.engine.close()
         del app.state.engine
 
@@ -44,14 +57,20 @@ def health(request: Request):
 def triage(payload: TicketRequest, request: Request):
     engine: QwenTriageEngine = request.app.state.engine
     try:
-        output = engine.predict(payload.ticket_text)
+        started = time.perf_counter()
+        output = request.app.state.service.predict(payload.ticket_text)
         with get_connection() as conn:
             log_id = save_triage_log(conn, payload.ticket_text, output, engine.model_path)
-        return TriageResponse(log_id=log_id, **output)
+        return TriageResponse(log_id=log_id, response_time_ms=round((time.perf_counter() - started) * 1000, 2), **output)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Inference failed: {exc}") from exc
 
 
 @app.get("/api/v1/learning")
 def learning_status(request: Request):
-    return request.app.state.engine.learning_status()
+    return {**request.app.state.engine.learning_status(), "background": request.app.state.service.status()}
+
+
+@app.get("/api/v1/cache")
+def cache_status(request: Request):
+    return {**request.app.state.service.cache.status(), "background": request.app.state.service.status()}

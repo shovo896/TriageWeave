@@ -107,6 +107,14 @@ def save_triage_log(
             {"log_id": log_id, "teacher_result": teacher.model_dump_json(),
              "learning_details": json.dumps(prediction["continual_learning"])},
         )
+    if prediction.get("_cache_payload") is not None:
+        cache = prediction["cache"]
+        conn.execute(
+            "INSERT INTO triage_cache_audit (log_id, cache_key, namespace, payload, generated_at) "
+            "VALUES (:log_id, :key, :namespace, :payload, :generated_at)",
+            {"log_id": log_id, "key": cache["key"], "namespace": cache["namespace"],
+             "payload": json.dumps(prediction["_cache_payload"]), "generated_at": cache["generated_at"]},
+        )
     return log_id
 
 

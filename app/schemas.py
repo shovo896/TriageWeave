@@ -29,6 +29,8 @@ class TriageResponse(BaseModel):
     raw_output: str | None = None
     teacher_result: TriageResult | None = None
     continual_learning: dict[str, Any] = Field(default_factory=dict)
+    cache: dict[str, Any] = Field(default_factory=dict)
+    response_time_ms: float | None = None
 
 
 class TriageLogOut(BaseModel):

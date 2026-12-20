@@ -79,7 +79,7 @@ class TriageService:
             generated_at=entry["generated_at"],
         )
         # Internal canonical snapshot for the third layer; never a reused log ID.
-        payload["_cache_payload"] = entry["payload"] if payload["json_valid"] else None
+        payload["_cache_payload"] = entry["payload"] if payload["json_valid"] and not payload.get("continual_learning", {}).get("error") else None
         return payload
 
     def predict(self, ticket):
