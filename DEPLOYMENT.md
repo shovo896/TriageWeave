@@ -32,6 +32,16 @@ Render's persistent disks require a paid web service. The chosen instance also
 needs enough memory for the CPU model; verify capacity before deploying.
 
 The app is bound to localhost by `run_api.ps1` for local use. The Docker
-container binds to all interfaces for Render. Before exposing customer tickets
-and feedback publicly, add authentication and access controls; this prototype
-currently has neither. Render deployment has not been performed by this setup.
+container binds to all interfaces for Render. Set `ADMIN_PASSWORD` in Render
+when the Blueprint asks for it (at least 12 characters). Do not commit the
+password. Browser sessions use an HttpOnly cookie, a per-session CSRF token,
+and a 12-hour expiry. The frontend shows a login screen. `/health/live` is the
+only public status endpoint and does not expose ticket data; `/health`, inbox,
+feedback, learning data, and API docs require login.
+
+For a separate customer-channel integration, optionally set `INBOUND_API_KEY`
+(at least 24 characters) in Render and send `Authorization: Bearer <key>` only
+to `POST /api/v1/tickets`. This key cannot read tickets or send feedback. Set
+`AUTH_COOKIE_SECURE=true` on Render; `render.yaml` already does this. Local
+`run_api.ps1` prompts for a password when none is set. Render deployment has
+not been performed by this setup.

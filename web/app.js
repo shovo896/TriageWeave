@@ -1,8 +1,11 @@
 const $ = id => document.getElementById(id);
-const state = {tickets: [], selected: null, logId: null};
+const state = {tickets: [], selected: null, logId: null, csrf: null};
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const method = options?.method ?? 'GET';
+  const headers = {...options?.headers};
+  if (!['GET', 'HEAD'].includes(method.toUpperCase()) && state.csrf && path !== '/auth/login') headers['X-CSRF-Token'] = state.csrf;
+  const response = await fetch(path, {...options, headers, credentials: 'same-origin'});
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Request failed (${response.status})`);
   return body;
@@ -110,12 +113,39 @@ $('feedback-form').addEventListener('submit', async event => {
   try { await feedback(payload); } catch (error) { $('action-message').textContent = error.message; }
 });
 
-(async () => {
+async function openWorkspace(csrf) {
+  state.csrf = csrf;
+  $('login-screen').hidden = true;
+  $('workspace').hidden = false;
+  const [health, learning] = await Promise.all([api('/health'), api('/api/v1/learning')]);
+  $('status').textContent = 'Model online';
+  $('status').classList.add('online');
+  $('stats').textContent = `${health.model_variant} model · ${health.device.toUpperCase()} · ${learning.samples_seen ?? 0} learning examples`;
+  await loadInbox();
+}
+
+$('login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('login-button').disabled = true;
+  $('login-error').textContent = '';
   try {
-    const [health, learning] = await Promise.all([api('/health'), api('/api/v1/learning')]);
-    $('status').textContent = 'Model online';
-    $('status').classList.add('online');
-    $('stats').textContent = `${health.model_variant} model · ${health.device.toUpperCase()} · ${learning.samples_seen ?? 0} learning examples`;
-    await loadInbox();
-  } catch (error) { $('status').textContent = 'Service unavailable'; $('inbox').textContent = error.message; }
+    const session = await api('/auth/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: $('password').value})});
+    $('password').value = '';
+    await openWorkspace(session.csrf_token);
+  } catch (error) { $('login-error').textContent = error.message; }
+  finally { $('login-button').disabled = false; }
+});
+
+$('logout').addEventListener('click', async () => {
+  try { await api('/auth/logout', {method: 'POST'}); } finally {
+    state.csrf = null;
+    state.tickets = [];
+    $('workspace').hidden = true;
+    $('login-screen').hidden = false;
+  }
+});
+
+(async () => {
+  try { const session = await api('/auth/me'); await openWorkspace(session.csrf_token); }
+  catch { $('login-screen').hidden = false; $('workspace').hidden = true; }
 })();

@@ -5,7 +5,7 @@ services:
     repo: https://github.com/shovo896/Smart-Customer-Support-Ticket-Triage-API
     branch: main
     autoDeploy: false
-    healthCheckPath: /health
+    healthCheckPath: /health/live
     disk:
       name: triage-data
       mountPath: /var/data
@@ -21,3 +21,9 @@ services:
         value: Qwen/Qwen3-0.6B
       - key: CONTINUAL_ENABLED
         value: "true"
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: INBOUND_API_KEY
+        sync: false

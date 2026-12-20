@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
@@ -13,12 +14,19 @@ from app.model_loader import QwenTriageEngine
 from app.schemas import FeedbackRequest, HealthResponse, TicketRequest, TriageResponse, IncomingTicket, InboxTicket
 from app.cache import ResponseCache
 from app.service import TriageService
+from app.auth import AuthManager, LoginRequest, COOKIE, auth_middleware
+import os
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.auth = AuthManager(
+        os.getenv("ADMIN_PASSWORD", ""), settings.db_path.parent / "auth-secret",
+        secure_cookie=os.getenv("AUTH_COOKIE_SECURE", "false").lower() == "true",
+        inbound_key=os.getenv("INBOUND_API_KEY", ""),
+    )
     init_db()
     app.state.engine = QwenTriageEngine(
         model_path=settings.active_model_path,
@@ -48,6 +56,41 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+app.middleware("http")(auth_middleware)
+
+
+@app.get("/health/live", include_in_schema=False)
+def live_health():
+    return {"status": "ok"}
+
+
+@app.post("/auth/login", include_in_schema=False)
+def login(payload: LoginRequest, request: Request):
+    auth = request.app.state.auth
+    result = auth.check_password(payload.password, request.client.host if request.client else "unknown")
+    if result == "limited":
+        raise HTTPException(status_code=429, detail="Too many login attempts. Try again later.")
+    if result != "ok":
+        raise HTTPException(status_code=401, detail="Incorrect password")
+    token, csrf = auth.issue()
+    response = JSONResponse({"authenticated": True, "csrf_token": csrf})
+    response.set_cookie(COOKIE, token, max_age=12 * 60 * 60, httponly=True,
+                        secure=auth.secure_cookie, samesite="strict", path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/auth/me", include_in_schema=False)
+def current_session(request: Request):
+    session = request.app.state.auth.validate(request.cookies.get(COOKIE, ""))
+    return {"authenticated": True, "csrf_token": session["csrf"]}
+
+
+@app.post("/auth/logout", include_in_schema=False)
+def logout():
+    response = JSONResponse({"authenticated": False})
+    response.delete_cookie(COOKIE, path="/")
+    return response
 
 
 @app.get("/", include_in_schema=False)
