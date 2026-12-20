@@ -8,6 +8,7 @@ import time
 
 from app.cache import ResponseCache, json_payload
 from app.schemas import TriageResult
+from app.feedback import FeedbackManager
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,8 @@ class TriageService:
         self._refreshing = set()
         self._stop = threading.Event()
         self._last_error = None
+        self.feedback = FeedbackManager(engine, cache.db_path)
+        self.feedback.sync(force=True)
         self._thread = threading.Thread(target=self._worker, name="triage-maintenance", daemon=True)
         if start_worker:
             self._thread.start()
@@ -81,7 +84,18 @@ class TriageService:
         )
         # Internal canonical snapshot for the third layer; never a reused log ID.
         payload["_cache_payload"] = entry["payload"] if payload["json_valid"] and not payload.get("continual_learning", {}).get("error") else None
-        return payload
+        return self.feedback.apply(ticket, payload)
+
+    def submit_feedback(self, log_id, feedback):
+        with self._state:
+            self._active += 1
+        try:
+            with self._work:
+                return self.feedback.submit(log_id, feedback)
+        finally:
+            with self._state:
+                self._active -= 1
+                self._last_activity = time.monotonic()
 
     def predict(self, ticket):
         started = time.perf_counter()
@@ -122,6 +136,7 @@ class TriageService:
             return
         refresh_key = None
         try:
+            self.feedback.sync()
             with self._state:
                 if self._active:
                     return
@@ -162,4 +177,5 @@ class TriageService:
             return dict(worker_running=self._thread.is_alive(), sleep_enabled=self.sleep_enabled,
                         idle_seconds=self.idle_seconds, interval_seconds=self.interval_seconds,
                         active_requests=self._active, pending_refreshes=len(self._pending),
-                        refreshing=len(self._refreshing), last_error=self._last_error)
+                        refreshing=len(self._refreshing), last_error=self._last_error,
+                        feedback_error=self.feedback.last_error)

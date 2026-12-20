@@ -210,7 +210,8 @@ class ContinualLearner:
                 if feedback_id is not None:
                     # Replace old case-folded replay keys from checkpoints predating feedback support.
                     legacy = hashlib.sha256(ticket.strip().casefold().encode("utf-8")).hexdigest()
-                    self.memory = [row for row in self.memory if row["key"] not in {legacy, key}]
+                    self.memory = [row for row in self.memory if row["key"] != key
+                                   and not (row["key"] == legacy and not row.get("verified"))]
                 example = {"key": key, "features": features, "targets": targets, "mask": mask, "verified": verified}
                 existing = next((i for i, row in enumerate(self.memory) if row["key"] == key), None)
                 if existing is not None:

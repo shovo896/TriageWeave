@@ -154,6 +154,13 @@ class QwenTriageEngine:
         with self._lock:
             return self.learner.sleep_replay() if self.learner else False
 
+    def learn_feedback(self, ticket, labels, feedback_id):
+        if self.learner is None:
+            return {"trained": False}
+        with self._lock:
+            return self.learner.process(self._ticket_features(ticket), ticket, labels,
+                                        verified=labels, feedback_id=feedback_id)
+
     def metadata(self) -> dict[str, Any]:
         total_params = sum(p.numel() for p in self.model.parameters())
         return {
@@ -212,7 +219,9 @@ class QwenTriageEngine:
                 # Frozen embeddings provide features; gradients update only the small student.
                 features = self._ticket_features(ticket_text)
                 if learn:
-                    learning.update(self.learner.process(features, ticket_text, teacher_result.model_dump()))
+                    lookup = getattr(self, "verified_lookup", None)
+                    verified = lookup(ticket_text) if lookup else {}
+                    learning.update(self.learner.process(features, ticket_text, teacher_result.model_dump(), verified=verified))
                 else:
                     learning.update(self.learner.infer(features))
                     learning["skip_reason"] = "cache_refresh"

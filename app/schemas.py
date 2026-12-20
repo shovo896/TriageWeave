@@ -12,6 +12,7 @@ class TicketRequest(BaseModel):
 
 
 class FeedbackRequest(BaseModel):
+    model_config = {"extra": "forbid"}
     category: CategoryType | None = None
     sentiment: SentimentType | None = None
     urgency: UrgencyType | None = None

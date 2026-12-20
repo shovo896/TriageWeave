@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import get_connection, init_db
 from app.repository import count_dataset_samples, count_triage_logs, save_triage_log
 from app.model_loader import QwenTriageEngine
-from app.schemas import HealthResponse, TicketRequest, TriageResponse
+from app.schemas import FeedbackRequest, HealthResponse, TicketRequest, TriageResponse
 from app.cache import ResponseCache
 from app.service import TriageService
 
@@ -74,3 +74,22 @@ def learning_status(request: Request):
 @app.get("/api/v1/cache")
 def cache_status(request: Request):
     return {**request.app.state.service.cache.status(), "background": request.app.state.service.status()}
+
+
+@app.put("/api/v1/triage/{log_id}/feedback")
+def submit_feedback(log_id: int, payload: FeedbackRequest, request: Request):
+    try:
+        return request.app.state.service.submit_feedback(log_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/triage/{log_id}/feedback")
+def get_feedback(log_id: int, request: Request):
+    try:
+        result = request.app.state.service.feedback.get(log_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="No feedback submitted for this ticket")
+    return result
