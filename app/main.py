@@ -14,9 +14,13 @@ async def lifespan(app: FastAPI):
     app.state.engine = QwenTriageEngine(
         model_path=settings.active_model_path,
         model_variant=settings.model_variant,
+        continual_enabled=settings.continual_enabled,
     )
-    yield
-    del app.state.engine
+    try:
+        yield
+    finally:
+        app.state.engine.close()
+        del app.state.engine
 
 
 app = FastAPI(
@@ -46,3 +50,8 @@ def triage(payload: TicketRequest, request: Request):
         return TriageResponse(log_id=log_id, **output)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Inference failed: {exc}") from exc
+
+
+@app.get("/api/v1/learning")
+def learning_status(request: Request):
+    return request.app.state.engine.learning_status()

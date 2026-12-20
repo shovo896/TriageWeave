@@ -1,4 +1,6 @@
 import json
+import hashlib
+import logging
 import re
 import time
 import threading
@@ -8,6 +10,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from app.config import settings
+from app.continual import ContinualLearner
 from app.schemas import TriageResult
 
 SYSTEM_PROMPT = (
@@ -51,12 +54,19 @@ def extract_json_safely(raw_text: str) -> tuple[TriageResult, bool]:
         )
     try:
         data = json.loads(match.group(0))
+        if not isinstance(data, dict):
+            raise ValueError("Response must be a JSON object")
         cat = str(data.get("category", "general")).lower().strip()
         sent = str(data.get("sentiment", "neutral")).lower().strip()
         urg = str(data.get("urgency", "medium")).lower().strip()
         summary = str(data.get("summary", "")).strip() or "No summary generated."
 
-        valid = cat in VALID_CATEGORIES and sent in VALID_SENTIMENTS and urg in VALID_URGENCY
+        valid = (
+            set(data) == {"category", "sentiment", "urgency", "summary"}
+            and all(isinstance(value, str) for value in data.values())
+            and bool(data["summary"].strip())
+            and cat in VALID_CATEGORIES and sent in VALID_SENTIMENTS and urg in VALID_URGENCY
+        )
         return (
             TriageResult(
                 category=cat if cat in VALID_CATEGORIES else "general",
@@ -79,11 +89,28 @@ def extract_json_safely(raw_text: str) -> tuple[TriageResult, bool]:
 
 
 class QwenTriageEngine:
-    def __init__(self, model_path: str, model_variant: str = "base"):
+    def __init__(self, model_path: str, model_variant: str = "base", continual_enabled: bool = False):
         self.model_path = model_path
         self.model_variant = model_variant
         self.tokenizer, self.model = load_qwen_cpu(model_path)
         self._lock = threading.Lock()  # Prevents CPU thread thrashing under concurrent API calls
+        self.learner = None
+        if continual_enabled:
+            dimension = self.model.get_input_embeddings().embedding_dim
+            identity = f"mean-token-embedding-v1|{model_path}|{model_variant}|{dimension}"
+            filename = hashlib.sha256(identity.encode()).hexdigest()[:16] + ".pt"
+            self.learner = ContinualLearner(
+                dimension, settings.continual_dir / filename, identity,
+                min_samples=settings.continual_min_samples,
+                confidence=settings.continual_confidence,
+            )
+
+    def close(self):
+        if self.learner is not None:
+            self.learner.close()
+
+    def learning_status(self):
+        return self.learner.status() if self.learner else {"enabled": False}
 
     def metadata(self) -> dict[str, Any]:
         total_params = sum(p.numel() for p in self.model.parameters())
@@ -97,6 +124,11 @@ class QwenTriageEngine:
         }
 
     def predict(self, ticket_text: str, max_new_tokens: int = settings.max_new_tokens) -> dict[str, Any]:
+        # Serialize generation, student prediction and online update as one operation.
+        with self._lock:
+            return self._predict(ticket_text, max_new_tokens)
+
+    def _predict(self, ticket_text: str, max_new_tokens: int) -> dict[str, Any]:
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Ticket: {ticket_text}"},
@@ -111,7 +143,7 @@ class QwenTriageEngine:
         inputs = self.tokenizer(prompt, return_tensors="pt")
         input_len = inputs["input_ids"].shape[1]
 
-        with self._lock, torch.inference_mode():
+        with torch.inference_mode():
             start = time.perf_counter()
             generated = self.model.generate(
                 **inputs,
@@ -129,6 +161,27 @@ class QwenTriageEngine:
         raw_output = self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
         result, json_valid = extract_json_safely(raw_output)
 
+        teacher_result = result.model_copy(deep=True)
+        learning = {"enabled": self.learner is not None, "trained": False, "prediction_source": "qwen"}
+        if self.learner is not None and json_valid:
+            learning_start = time.perf_counter()
+            try:
+                # Frozen embeddings provide features; gradients update only the small student.
+                ticket_inputs = self.tokenizer(ticket_text, return_tensors="pt", truncation=True, max_length=512)
+                with torch.no_grad():
+                    embeddings = self.model.get_input_embeddings()(ticket_inputs["input_ids"])
+                    mask = ticket_inputs["attention_mask"].unsqueeze(-1)
+                    features = (embeddings * mask).sum(1) / mask.sum(1).clamp_min(1)
+                learning.update(self.learner.process(features[0], ticket_text, teacher_result.model_dump()))
+                if learning["prediction_source"] == "continual":
+                    result = result.model_copy(update=learning["student_labels"])
+            except Exception:
+                logging.getLogger(__name__).exception("Continual learning update failed; returning Qwen response")
+                learning.update(trained=False, error="update_failed", prediction_source="qwen")
+            learning["latency_ms"] = round((time.perf_counter() - learning_start) * 1000, 2)
+        elif self.learner is not None:
+            learning["skip_reason"] = "invalid_teacher_response"
+
         return {
             "result": result,
             "json_valid": json_valid,
@@ -137,4 +190,6 @@ class QwenTriageEngine:
             "tokens_per_sec": round(tokens_generated / max(elapsed_s, 1e-6), 2),
             "model_variant": self.model_variant,
             "raw_output": raw_output,
+            "teacher_result": teacher_result,
+            "continual_learning": learning,
         }

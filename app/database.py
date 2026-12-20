@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS pruning_runs (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS triage_learning (
+    log_id INTEGER PRIMARY KEY REFERENCES triage_logs(id) ON DELETE CASCADE,
+    teacher_result TEXT NOT NULL,
+    learning_details TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS benchmark_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     model_variant TEXT NOT NULL,

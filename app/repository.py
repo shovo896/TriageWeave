@@ -1,4 +1,5 @@
 import sqlite3
+import json
 from typing import Any
 
 
@@ -97,7 +98,16 @@ def save_triage_log(
             "model_path": model_path,
         },
     )
-    return int(cur.lastrowid)
+    log_id = int(cur.lastrowid)
+    if "continual_learning" in prediction:
+        teacher = prediction.get("teacher_result", res)
+        conn.execute(
+            "INSERT INTO triage_learning (log_id, teacher_result, learning_details) "
+            "VALUES (:log_id, :teacher_result, :learning_details)",
+            {"log_id": log_id, "teacher_result": teacher.model_dump_json(),
+             "learning_details": json.dumps(prediction["continual_learning"])},
+        )
+    return log_id
 
 
 def _format_log_row(row: sqlite3.Row) -> dict[str, Any]:

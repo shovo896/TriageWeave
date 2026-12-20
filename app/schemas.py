@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 CategoryType = Literal["billing", "shipping", "technical", "refund", "general"]
@@ -27,6 +27,8 @@ class TriageResponse(BaseModel):
     tokens_per_sec: float
     model_variant: str
     raw_output: str | None = None
+    teacher_result: TriageResult | None = None
+    continual_learning: dict[str, Any] = Field(default_factory=dict)
 
 
 class TriageLogOut(BaseModel):

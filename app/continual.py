@@ -1,0 +1,166 @@
+"""Online teacher/student learning. Pseudo-labels are not verified ground truth."""
+
+import copy
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import threading
+
+from filelock import FileLock
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+LABELS = {
+    "category": ("billing", "shipping", "technical", "refund", "general"),
+    "sentiment": ("positive", "neutral", "negative"),
+    "urgency": ("high", "medium", "low"),
+}
+
+
+class ContinualNetwork(nn.Module):
+    def __init__(self, feature_dim: int):
+        super().__init__()
+        self.shared = nn.Sequential(nn.LayerNorm(feature_dim), nn.Linear(feature_dim, 128), nn.GELU())
+        self.heads = nn.ModuleDict({key: nn.Linear(128, len(labels)) for key, labels in LABELS.items()})
+
+    def forward(self, features):
+        hidden = self.shared(features)
+        return {key: head(hidden) for key, head in self.heads.items()}
+
+
+class ContinualLearner:
+    """Bounded replay, atomic checkpoints, and one writer per model identity.
+
+    Predictions use the previous weights, before learning the current teacher
+    response. Only teacher labels enter replay, never the student's own guesses.
+    """
+
+    def __init__(self, feature_dim: int, checkpoint: Path, identity: str,
+                 min_samples: int = 32, confidence: float = 0.90,
+                 capacity: int = 512, steps: int = 4):
+        if not 1 <= min_samples <= capacity or not 0 < confidence <= 1 or steps < 1:
+            raise ValueError("Invalid continual learning settings")
+        self.feature_dim, self.identity = feature_dim, identity
+        self.min_samples, self.confidence = min_samples, confidence
+        self.capacity, self.steps = capacity, steps
+        self.checkpoint = Path(checkpoint)
+        self.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._writer = FileLock(str(self.checkpoint) + ".lock")
+        self._writer.acquire(timeout=0)
+        try:
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(42)
+                self.network = ContinualNetwork(feature_dim)
+            self.optimizer = torch.optim.AdamW(self.network.parameters(), lr=0.001)
+            self.rng = torch.Generator().manual_seed(42)
+            self.memory = []
+            self.samples_seen = self.updates = 0
+            self.last_loss = None
+            if self.checkpoint.exists():
+                state = torch.load(self.checkpoint, map_location="cpu", weights_only=True)
+                if state["format"] != 1 or state["identity"] != identity or state["feature_dim"] != feature_dim:
+                    raise ValueError("Continual checkpoint does not match the active model")
+                if state["capacity"] != capacity:
+                    raise ValueError("Replay capacity differs from saved checkpoint")
+                self._restore(state)
+        except Exception:
+            self._writer.release()
+            raise
+
+    def close(self):
+        self._writer.release()
+
+    def _state(self):
+        return dict(format=1, identity=self.identity, feature_dim=self.feature_dim,
+                    capacity=self.capacity, network=self.network.state_dict(),
+                    optimizer=self.optimizer.state_dict(), memory=self.memory,
+                    samples_seen=self.samples_seen, updates=self.updates,
+                    last_loss=self.last_loss, rng=self.rng.get_state())
+
+    def _restore(self, state):
+        self.network.load_state_dict(state["network"])
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.memory = state["memory"]
+        self.samples_seen, self.updates = state["samples_seen"], state["updates"]
+        self.last_loss = state["last_loss"]
+        self.rng.set_state(state["rng"])
+
+    def _save(self):
+        fd, filename = tempfile.mkstemp(dir=self.checkpoint.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                torch.save(self._state(), stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(filename, self.checkpoint)
+        finally:
+            if os.path.exists(filename):
+                os.unlink(filename)
+
+    def status(self):
+        with self._lock:
+            return dict(enabled=True, mode="automatic_pseudo_labels", samples_seen=self.samples_seen,
+                        replay_samples=len(self.memory), training_updates=self.updates,
+                        last_training_loss=self.last_loss, min_samples=self.min_samples,
+                        confidence_threshold=self.confidence,
+                        ready=len(self.memory) >= self.min_samples,
+                        checkpoint=str(self.checkpoint), teacher_weights_updated=False,
+                        summary_learning=False, verified_accuracy=None)
+
+    def process(self, features: torch.Tensor, ticket: str, teacher: dict):
+        features = features.detach().to(device="cpu", dtype=torch.float32).reshape(-1).clone()
+        if features.numel() != self.feature_dim or not torch.isfinite(features).all():
+            raise ValueError("Invalid continual learning features")
+        targets = [LABELS[key].index(teacher[key]) for key in LABELS]
+        key = hashlib.sha256(ticket.strip().casefold().encode("utf-8")).hexdigest()
+        with self._lock:
+            self.network.eval()
+            with torch.no_grad():
+                logits = self.network(features.unsqueeze(0))
+                scores = {name: head.softmax(-1)[0].max(0) for name, head in logits.items()}
+                predicted = {name: LABELS[name][int(index)] for name, (_, index) in scores.items()}
+                confidence = {name: float(value) for name, (value, _) in scores.items()}
+            use_student = len(self.memory) >= self.min_samples and min(confidence.values()) >= self.confidence
+            previous = copy.deepcopy(self._state())
+            try:
+                example = {"key": key, "features": features, "targets": targets}
+                existing = next((i for i, row in enumerate(self.memory) if row["key"] == key), None)
+                if existing is not None:
+                    self.memory[existing] = example
+                elif len(self.memory) < self.capacity:
+                    self.memory.append(example)
+                else:
+                    # Reservoir replacement preserves a mix of older experiences.
+                    index = int(torch.randint(self.samples_seen + 1, (1,), generator=self.rng))
+                    if index < self.capacity:
+                        self.memory[index] = example
+                self.samples_seen += 1
+                self.network.train()
+                for _ in range(self.steps):
+                    indices = torch.randperm(len(self.memory), generator=self.rng)[:15].tolist()
+                    batch = [example] + [self.memory[i] for i in indices]
+                    x = torch.stack([row["features"] for row in batch])
+                    y = torch.tensor([row["targets"] for row in batch], dtype=torch.long)
+                    output = self.network(x)
+                    loss = sum(F.cross_entropy(output[name], y[:, i]) for i, name in enumerate(LABELS))
+                    if not torch.isfinite(loss):
+                        raise ValueError("Non-finite continual learning loss")
+                    self.optimizer.zero_grad(set_to_none=True)
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(self.network.parameters(), 1.0)
+                    self.optimizer.step()
+                    self.last_loss = float(loss.detach())
+                    self.updates += 1
+                self._save()
+            except Exception:
+                self._restore(previous)
+                raise
+            finally:
+                self.network.eval()
+            return dict(trained=True, prediction_source="continual" if use_student else "qwen",
+                        student_labels=predicted, student_confidence=confidence,
+                        samples_seen=self.samples_seen, training_updates=self.updates,
+                        training_loss=self.last_loss)

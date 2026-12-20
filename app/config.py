@@ -18,6 +18,10 @@ class Settings:
     max_new_tokens: int = int(os.getenv("MAX_NEW_TOKENS", "128"))
     prune_ratio: float = float(os.getenv("PRUNE_RATIO", "0.20"))
     prune_alignment: int = 16
+    continual_enabled: bool = os.getenv("CONTINUAL_ENABLED", "true").lower() == "true"
+    continual_dir: Path = Path(os.getenv("CONTINUAL_DIR", str(BASE_DIR / "artifacts" / "continual")))
+    continual_min_samples: int = int(os.getenv("CONTINUAL_MIN_SAMPLES", "32"))
+    continual_confidence: float = float(os.getenv("CONTINUAL_CONFIDENCE", "0.90"))
 
 
 settings = Settings()
