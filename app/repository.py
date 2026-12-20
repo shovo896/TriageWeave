@@ -8,16 +8,16 @@ def insert_dataset_sample(conn: sqlite3.Connection, sample: dict[str, Any]) -> i
     cur = conn.execute(
         """
         INSERT INTO dataset_samples (ticket_text, category, sentiment, urgency, split, language)
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (:ticket_text, :category, :sentiment, :urgency, :split, :language)
         """,
-        (
-            sample["ticket_text"].strip(),
-            sample["category"],
-            sample["sentiment"],
-            sample["urgency"],
-            sample["split"],
-            sample.get("language", "en"),
-        ),
+        {
+            "ticket_text": sample["ticket_text"].strip(),
+            "category": sample["category"],
+            "sentiment": sample["sentiment"],
+            "urgency": sample["urgency"],
+            "split": sample["split"],
+            "language": sample.get("language", "en"),
+        },
     )
     return int(cur.lastrowid)
 
@@ -28,17 +28,17 @@ def bulk_insert_dataset_samples(conn: sqlite3.Connection, samples: list[dict[str
         """
         INSERT OR IGNORE INTO dataset_samples
             (ticket_text, category, sentiment, urgency, split, language)
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (:ticket_text, :category, :sentiment, :urgency, :split, :language)
         """,
         [
-            (
-                s["ticket_text"].strip(),
-                s["category"],
-                s["sentiment"],
-                s["urgency"],
-                s["split"],
-                s.get("language", "en"),
-            )
+            {
+                "ticket_text": s["ticket_text"].strip(),
+                "category": s["category"],
+                "sentiment": s["sentiment"],
+                "urgency": s["urgency"],
+                "split": s["split"],
+                "language": s.get("language", "en"),
+            }
             for s in samples
         ],
     )
@@ -49,8 +49,8 @@ def bulk_insert_dataset_samples(conn: sqlite3.Connection, samples: list[dict[str
 def get_dataset_samples(conn: sqlite3.Connection, split: str | None = None) -> list[dict[str, Any]]:
     if split:
         rows = conn.execute(
-            "SELECT * FROM dataset_samples WHERE split = ? ORDER BY id ASC",
-            (split,),
+            "SELECT * FROM dataset_samples WHERE split = :split ORDER BY id ASC",
+            {"split": split},
         ).fetchall()
     else:
         rows = conn.execute("SELECT * FROM dataset_samples ORDER BY id ASC").fetchall()
@@ -80,22 +80,22 @@ def save_triage_log(
             json_valid, latency_ms, tokens_generated, tokens_per_sec,
             model_variant, model_path
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (:ticket_text, :category, :sentiment, :urgency, :summary, :raw_output, :json_valid, :latency_ms, :tokens_generated, :tokens_per_sec, :model_variant, :model_path)
         """,
-        (
-            ticket_text,
-            res.category,
-            res.sentiment,
-            res.urgency,
-            res.summary,
-            prediction.get("raw_output"),
-            int(prediction["json_valid"]),
-            prediction["latency_ms"],
-            prediction["tokens_generated"],
-            prediction["tokens_per_sec"],
-            prediction["model_variant"],
-            model_path,
-        ),
+        {
+            "ticket_text": ticket_text,
+            "category": res.category,
+            "sentiment": res.sentiment,
+            "urgency": res.urgency,
+            "summary": res.summary,
+            "raw_output": prediction.get("raw_output"),
+            "json_valid": int(prediction["json_valid"]),
+            "latency_ms": prediction["latency_ms"],
+            "tokens_generated": prediction["tokens_generated"],
+            "tokens_per_sec": prediction["tokens_per_sec"],
+            "model_variant": prediction["model_variant"],
+            "model_path": model_path,
+        },
     )
     return int(cur.lastrowid)
 
@@ -111,24 +111,24 @@ def list_triage_logs(
 ) -> list[dict[str, Any]]:
     if model_variant:
         rows = conn.execute(
-            "SELECT * FROM triage_logs WHERE model_variant = ? ORDER BY id DESC LIMIT ?",
-            (model_variant, limit),
+            "SELECT * FROM triage_logs WHERE model_variant = :model_variant ORDER BY id DESC LIMIT :limit",
+            {"model_variant": model_variant, "limit": limit},
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM triage_logs ORDER BY id DESC LIMIT ?",
-            (limit,),
+            "SELECT * FROM triage_logs ORDER BY id DESC LIMIT :limit",
+            {"limit": limit},
         ).fetchall()
     return [_format_log_row(r) for r in rows]
 
 
 def get_triage_log(conn: sqlite3.Connection, log_id: int) -> dict[str, Any] | None:
-    row = conn.execute("SELECT * FROM triage_logs WHERE id = ?", (log_id,)).fetchone()
+    row = conn.execute("SELECT * FROM triage_logs WHERE id = :id", {"id": log_id}).fetchone()
     return _format_log_row(row) if row else None
 
 
 def delete_triage_log(conn: sqlite3.Connection, log_id: int) -> bool:
-    cur = conn.execute("DELETE FROM triage_logs WHERE id = ?", (log_id,))
+    cur = conn.execute("DELETE FROM triage_logs WHERE id = :id", {"id": log_id})
     return cur.rowcount > 0
 
 
@@ -163,21 +163,21 @@ def save_pruning_run(conn: sqlite3.Connection, run: dict[str, Any]) -> int:
             old_intermediate_size, new_intermediate_size,
             params_before_m, params_after_m, params_removed_m, total_reduction_pct
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (:method, :base_model_id, :output_dir, :calibration_count, :prune_ratio, :old_intermediate_size, :new_intermediate_size, :params_before_m, :params_after_m, :params_removed_m, :total_reduction_pct)
         """,
-        (
-            run["method"],
-            run["base_model_id"],
-            run["output_dir"],
-            run["calibration_count"],
-            run["prune_ratio"],
-            run["old_intermediate_size"],
-            run["new_intermediate_size"],
-            run["params_before_m"],
-            run["params_after_m"],
-            run["params_removed_m"],
-            run["total_reduction_pct"],
-        ),
+        {
+            "method": run["method"],
+            "base_model_id": run["base_model_id"],
+            "output_dir": run["output_dir"],
+            "calibration_count": run["calibration_count"],
+            "prune_ratio": run["prune_ratio"],
+            "old_intermediate_size": run["old_intermediate_size"],
+            "new_intermediate_size": run["new_intermediate_size"],
+            "params_before_m": run["params_before_m"],
+            "params_after_m": run["params_after_m"],
+            "params_removed_m": run["params_removed_m"],
+            "total_reduction_pct": run["total_reduction_pct"],
+        },
     )
     return int(cur.lastrowid)
 
@@ -188,7 +188,7 @@ def get_latest_pruning_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 def list_pruning_runs(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM pruning_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    rows = conn.execute("SELECT * FROM pruning_runs ORDER BY id DESC LIMIT :limit", {"limit": limit}).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -201,27 +201,27 @@ def save_benchmark_run(conn: sqlite3.Connection, run: dict[str, Any]) -> int:
             json_valid_pct, category_acc_pct, urgency_acc_pct, sentiment_acc_pct,
             pruning_run_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (:model_variant, :model_path, :eval_count, :total_params_m, :intermediate_size, :disk_mb, :avg_latency_ms, :avg_tokens_per_sec, :json_valid_pct, :category_acc_pct, :urgency_acc_pct, :sentiment_acc_pct, :pruning_run_id)
         """,
-        (
-            run["model_variant"],
-            run["model_path"],
-            run["eval_count"],
-            run["total_params_m"],
-            run["intermediate_size"],
-            run.get("disk_mb"),
-            run["avg_latency_ms"],
-            run["avg_tokens_per_sec"],
-            run["json_valid_pct"],
-            run["category_acc_pct"],
-            run["urgency_acc_pct"],
-            run["sentiment_acc_pct"],
-            run.get("pruning_run_id"),
-        ),
+        {
+            "model_variant": run["model_variant"],
+            "model_path": run["model_path"],
+            "eval_count": run["eval_count"],
+            "total_params_m": run["total_params_m"],
+            "intermediate_size": run["intermediate_size"],
+            "disk_mb": run.get("disk_mb"),
+            "avg_latency_ms": run["avg_latency_ms"],
+            "avg_tokens_per_sec": run["avg_tokens_per_sec"],
+            "json_valid_pct": run["json_valid_pct"],
+            "category_acc_pct": run["category_acc_pct"],
+            "urgency_acc_pct": run["urgency_acc_pct"],
+            "sentiment_acc_pct": run["sentiment_acc_pct"],
+            "pruning_run_id": run.get("pruning_run_id"),
+        },
     )
     return int(cur.lastrowid)
 
 
 def list_benchmark_runs(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM benchmark_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    rows = conn.execute("SELECT * FROM benchmark_runs ORDER BY id DESC LIMIT :limit", {"limit": limit}).fetchall()
     return [dict(r) for r in rows]
