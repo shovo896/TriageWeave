@@ -6,7 +6,7 @@ the existing triage and feedback endpoints on the same origin. Start locally
 with `./run_api.ps1`, then visit http://127.0.0.1:8000/.
 
 The GitHub Actions workflow runs the Python tests, Python syntax check, and
-JavaScript syntax check on pull requests and pushes to `main`. After a passing
+JavaScript syntax check and builds the Docker image on pull requests and pushes to `main`. After a passing
 `main` build, it triggers Render when the repository secret
 `RENDER_DEPLOY_HOOK_URL` is set. Without that secret, CI still runs and the
 deploy step explicitly skips. This repository does not deploy itself merely
