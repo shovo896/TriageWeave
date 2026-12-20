@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+import time
 
 from filelock import FileLock
 import torch
@@ -59,6 +60,8 @@ class ContinualLearner:
             self.memory = []
             self.samples_seen = self.updates = 0
             self.last_loss = None
+            self.sleep_cycles = self.sleep_updates = self.last_sleep_samples = 0
+            self.last_sleep_at = None
             if self.checkpoint.exists():
                 state = torch.load(self.checkpoint, map_location="cpu", weights_only=True)
                 if state["format"] != 1 or state["identity"] != identity or state["feature_dim"] != feature_dim:
@@ -78,7 +81,9 @@ class ContinualLearner:
                     capacity=self.capacity, network=self.network.state_dict(),
                     optimizer=self.optimizer.state_dict(), memory=self.memory,
                     samples_seen=self.samples_seen, updates=self.updates,
-                    last_loss=self.last_loss, rng=self.rng.get_state())
+                    last_loss=self.last_loss, rng=self.rng.get_state(),
+                    sleep_cycles=self.sleep_cycles, sleep_updates=self.sleep_updates,
+                    last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at)
 
     def _restore(self, state):
         self.network.load_state_dict(state["network"])
@@ -87,6 +92,10 @@ class ContinualLearner:
         self.samples_seen, self.updates = state["samples_seen"], state["updates"]
         self.last_loss = state["last_loss"]
         self.rng.set_state(state["rng"])
+        self.sleep_cycles = state.get("sleep_cycles", 0)
+        self.sleep_updates = state.get("sleep_updates", 0)
+        self.last_sleep_samples = state.get("last_sleep_samples", 0)
+        self.last_sleep_at = state.get("last_sleep_at")
 
     def _save(self):
         fd, filename = tempfile.mkstemp(dir=self.checkpoint.parent, suffix=".tmp")
@@ -108,7 +117,59 @@ class ContinualLearner:
                         confidence_threshold=self.confidence,
                         ready=len(self.memory) >= self.min_samples,
                         checkpoint=str(self.checkpoint), teacher_weights_updated=False,
-                        summary_learning=False, verified_accuracy=None)
+                        summary_learning=False, verified_accuracy=None,
+                        sleep_cycles=self.sleep_cycles, sleep_updates=self.sleep_updates,
+                        last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at)
+
+    def infer(self, features):
+        with self._lock, torch.no_grad():
+            self.network.eval()
+            logits = self.network(features.detach().float().cpu().reshape(1, -1))
+            scores = {name: head.softmax(-1)[0].max(0) for name, head in logits.items()}
+            labels = {name: LABELS[name][int(index)] for name, (_, index) in scores.items()}
+            confidence = {name: float(value) for name, (value, _) in scores.items()}
+            use_student = len(self.memory) >= self.min_samples and min(confidence.values()) >= self.confidence
+            return dict(trained=False, prediction_source="continual" if use_student else "qwen",
+                        student_labels=labels, student_confidence=confidence)
+
+    def _train_batch(self, batch):
+        x = torch.stack([row["features"] for row in batch])
+        y = torch.tensor([row["targets"] for row in batch], dtype=torch.long)
+        output = self.network(x)
+        loss = sum(F.cross_entropy(output[name], y[:, i]) for i, name in enumerate(LABELS))
+        if not torch.isfinite(loss):
+            raise ValueError("Non-finite continual learning loss")
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        nn.utils.clip_grad_norm_(self.network.parameters(), 1.0)
+        self.optimizer.step()
+        self.last_loss = float(loss.detach())
+        self.updates += 1
+
+    def sleep_replay(self, steps=8):
+        """Consolidate once per new experience batch; never fabricate samples."""
+        if not 1 <= steps <= 32:
+            raise ValueError("Sleep steps must be between 1 and 32")
+        with self._lock:
+            if not self.memory or self.samples_seen <= self.last_sleep_samples:
+                return False
+            previous = copy.deepcopy(self._state())
+            try:
+                self.network.train()
+                for _ in range(steps):
+                    indices = torch.randperm(len(self.memory), generator=self.rng)[:16].tolist()
+                    self._train_batch([self.memory[i] for i in indices])
+                self.sleep_updates += steps
+                self.sleep_cycles += 1
+                self.last_sleep_samples = self.samples_seen
+                self.last_sleep_at = time.time()
+                self._save()
+            except Exception:
+                self._restore(previous)
+                raise
+            finally:
+                self.network.eval()
+            return True
 
     def process(self, features: torch.Tensor, ticket: str, teacher: dict):
         features = features.detach().to(device="cpu", dtype=torch.float32).reshape(-1).clone()
@@ -117,13 +178,7 @@ class ContinualLearner:
         targets = [LABELS[key].index(teacher[key]) for key in LABELS]
         key = hashlib.sha256(ticket.strip().casefold().encode("utf-8")).hexdigest()
         with self._lock:
-            self.network.eval()
-            with torch.no_grad():
-                logits = self.network(features.unsqueeze(0))
-                scores = {name: head.softmax(-1)[0].max(0) for name, head in logits.items()}
-                predicted = {name: LABELS[name][int(index)] for name, (_, index) in scores.items()}
-                confidence = {name: float(value) for name, (value, _) in scores.items()}
-            use_student = len(self.memory) >= self.min_samples and min(confidence.values()) >= self.confidence
+            decision = self.infer(features)
             previous = copy.deepcopy(self._state())
             try:
                 example = {"key": key, "features": features, "targets": targets}
@@ -142,25 +197,14 @@ class ContinualLearner:
                 for _ in range(self.steps):
                     indices = torch.randperm(len(self.memory), generator=self.rng)[:15].tolist()
                     batch = [example] + [self.memory[i] for i in indices]
-                    x = torch.stack([row["features"] for row in batch])
-                    y = torch.tensor([row["targets"] for row in batch], dtype=torch.long)
-                    output = self.network(x)
-                    loss = sum(F.cross_entropy(output[name], y[:, i]) for i, name in enumerate(LABELS))
-                    if not torch.isfinite(loss):
-                        raise ValueError("Non-finite continual learning loss")
-                    self.optimizer.zero_grad(set_to_none=True)
-                    loss.backward()
-                    nn.utils.clip_grad_norm_(self.network.parameters(), 1.0)
-                    self.optimizer.step()
-                    self.last_loss = float(loss.detach())
-                    self.updates += 1
+                    self._train_batch(batch)
                 self._save()
             except Exception:
                 self._restore(previous)
                 raise
             finally:
                 self.network.eval()
-            return dict(trained=True, prediction_source="continual" if use_student else "qwen",
-                        student_labels=predicted, student_confidence=confidence,
+            decision["trained"] = True
+            return dict(**decision,
                         samples_seen=self.samples_seen, training_updates=self.updates,
                         training_loss=self.last_loss)

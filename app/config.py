@@ -22,6 +22,11 @@ class Settings:
     continual_dir: Path = Path(os.getenv("CONTINUAL_DIR", str(BASE_DIR / "artifacts" / "continual")))
     continual_min_samples: int = int(os.getenv("CONTINUAL_MIN_SAMPLES", "32"))
     continual_confidence: float = float(os.getenv("CONTINUAL_CONFIDENCE", "0.90"))
+    cache_ttl_seconds: float = float(os.getenv("CACHE_TTL_SECONDS", "3600"))
+    cache_stale_seconds: float = float(os.getenv("CACHE_STALE_SECONDS", "86400"))
+    sleep_enabled: bool = os.getenv("SLEEP_LEARNING_ENABLED", "true").lower() == "true"
+    sleep_idle_seconds: float = float(os.getenv("SLEEP_IDLE_SECONDS", "30"))
+    sleep_interval_seconds: float = float(os.getenv("SLEEP_INTERVAL_SECONDS", "60"))
 
 
 settings = Settings()

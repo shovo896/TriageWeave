@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import threading
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -93,6 +94,13 @@ class QwenTriageEngine:
         self.model_path = model_path
         self.model_variant = model_variant
         self.tokenizer, self.model = load_qwen_cpu(model_path)
+        model_files = Path(model_path)
+        stamps = [(p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                  for p in sorted(model_files.glob("*")) if p.suffix in {".json", ".safetensors"}] if model_files.is_dir() else []
+        self._cache_identity = hashlib.sha256(json.dumps(
+            [model_path, model_variant, stamps, SYSTEM_PROMPT, settings.max_new_tokens,
+             settings.continual_min_samples, settings.continual_confidence, continual_enabled, "cache-v1"]
+        ).encode()).hexdigest()
         self._lock = threading.Lock()  # Prevents CPU thread thrashing under concurrent API calls
         self.learner = None
         if continual_enabled:
@@ -112,6 +120,14 @@ class QwenTriageEngine:
     def learning_status(self):
         return self.learner.status() if self.learner else {"enabled": False}
 
+    def cache_namespace(self):
+        revision = self.learner.status()["training_updates"] if self.learner else 0
+        return f"{self._cache_identity}:{revision}"
+
+    def sleep_learn(self):
+        with self._lock:
+            return self.learner.sleep_replay() if self.learner else False
+
     def metadata(self) -> dict[str, Any]:
         total_params = sum(p.numel() for p in self.model.parameters())
         return {
@@ -123,12 +139,12 @@ class QwenTriageEngine:
             "device": str(next(self.model.parameters()).device),
         }
 
-    def predict(self, ticket_text: str, max_new_tokens: int = settings.max_new_tokens) -> dict[str, Any]:
+    def predict(self, ticket_text: str, max_new_tokens: int = settings.max_new_tokens, *, learn: bool = True) -> dict[str, Any]:
         # Serialize generation, student prediction and online update as one operation.
         with self._lock:
-            return self._predict(ticket_text, max_new_tokens)
+            return self._predict(ticket_text, max_new_tokens, learn=learn)
 
-    def _predict(self, ticket_text: str, max_new_tokens: int) -> dict[str, Any]:
+    def _predict(self, ticket_text: str, max_new_tokens: int, *, learn: bool = True) -> dict[str, Any]:
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Ticket: {ticket_text}"},
@@ -172,7 +188,11 @@ class QwenTriageEngine:
                     embeddings = self.model.get_input_embeddings()(ticket_inputs["input_ids"])
                     mask = ticket_inputs["attention_mask"].unsqueeze(-1)
                     features = (embeddings * mask).sum(1) / mask.sum(1).clamp_min(1)
-                learning.update(self.learner.process(features[0], ticket_text, teacher_result.model_dump()))
+                if learn:
+                    learning.update(self.learner.process(features[0], ticket_text, teacher_result.model_dump()))
+                else:
+                    learning.update(self.learner.infer(features[0]))
+                    learning["skip_reason"] = "cache_refresh"
                 if learning["prediction_source"] == "continual":
                     result = result.model_copy(update=learning["student_labels"])
             except Exception:
