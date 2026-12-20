@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10191b">
+  <title>Ticket Triage</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar"><div class="brand"><span class="brand-mark">✳</span><span>Ticket Triage</span></div><div id="status" class="status">Connecting…</div></header>
+    <section class="hero"><div class="eyebrow">CUSTOMER SUPPORT · AI ASSISTED</div><h1>Sort tickets in seconds.</h1><p>Describe a customer issue, review its classification, and correct it when needed.</p></section>
+    <div class="grid">
+      <section class="panel compose"><div class="panel-heading"><div><div class="eyebrow">01 / NEW REQUEST</div><h2>Analyze a ticket</h2></div></div><form id="triage-form"><label for="ticket">Customer message</label><textarea id="ticket" minlength="5" maxlength="2000" required placeholder="Example: I was charged twice for my subscription and need a refund."></textarea><div class="form-bottom"><span id="counter">0 / 2000</span><button id="submit" type="submit">Analyze ticket <span aria-hidden="true">→</span></button></div></form><p id="form-error" class="message error" role="alert" hidden></p></section>
+      <section class="panel result-panel"><div class="panel-heading"><div><div class="eyebrow">02 / ANALYSIS</div><h2>Result</h2></div><span id="cache-badge" class="badge" hidden></span></div><div id="empty" class="empty"><span>✳</span><p>Your analysis will appear here.</p></div><div id="result" hidden><div class="labels"><div><small>CATEGORY</small><strong id="category"></strong></div><div><small>SENTIMENT</small><strong id="sentiment"></strong></div><div><small>URGENCY</small><strong id="urgency"></strong></div></div><div class="summary"><small>SUMMARY</small><p id="summary"></p></div><div class="result-meta"><span id="timing"></span><span id="source"></span></div><div class="feedback"><h3>Was this classification correct?</h3><div class="feedback-actions"><button id="confirm" class="secondary" type="button">Yes, confirm labels</button><button id="correct" class="secondary" type="button">Correct labels</button></div><form id="feedback-form" hidden><p>Change only the fields that need correction.</p><div class="select-grid"><label>Category<select id="fix-category"><option value="">Keep current</option><option>billing</option><option>shipping</option><option>technical</option><option>refund</option><option>general</option></select></label><label>Sentiment<select id="fix-sentiment"><option value="">Keep current</option><option>positive</option><option>neutral</option><option>negative</option></select></label><label>Urgency<select id="fix-urgency"><option value="">Keep current</option><option>high</option><option>medium</option><option>low</option></select></label></div><button type="submit">Save correction</button></form><p id="feedback-message" class="message" role="status"></p></div></div></section>
+    </div>
+    <footer><span id="stats">Loading model status…</span><a href="/docs">API docs ↗</a></footer>
+  </main>
+</body>
+</html>

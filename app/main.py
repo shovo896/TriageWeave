@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
 import time
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import get_connection, init_db
@@ -9,6 +12,8 @@ from app.model_loader import QwenTriageEngine
 from app.schemas import FeedbackRequest, HealthResponse, TicketRequest, TriageResponse
 from app.cache import ResponseCache
 from app.service import TriageService
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 @asynccontextmanager
@@ -41,6 +46,12 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def frontend():
+    return FileResponse(WEB_DIR / "index.html")
 
 
 @app.get("/health", response_model=HealthResponse)
