@@ -1,5 +1,5 @@
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 CategoryType = Literal["billing", "shipping", "technical", "refund", "general"]
 SentimentType = Literal["positive", "neutral", "negative"]
@@ -9,6 +9,20 @@ SplitType = Literal["calibration", "eval"]
 
 class TicketRequest(BaseModel):
     ticket_text: str = Field(..., min_length=5, max_length=2000)
+
+
+class FeedbackRequest(BaseModel):
+    category: CategoryType | None = None
+    sentiment: SentimentType | None = None
+    urgency: UrgencyType | None = None
+    is_correct: bool = False
+
+    @model_validator(mode="after")
+    def validate_feedback(self):
+        labels = any(value is not None for value in (self.category, self.sentiment, self.urgency))
+        if self.is_correct == labels:
+            raise ValueError("Supply corrected label(s), or is_correct=true to confirm all three logged labels")
+        return self
 
 
 class TriageResult(BaseModel):

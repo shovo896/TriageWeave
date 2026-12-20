@@ -62,6 +62,7 @@ class ContinualLearner:
             self.last_loss = None
             self.sleep_cycles = self.sleep_updates = self.last_sleep_samples = 0
             self.last_sleep_at = None
+            self.last_feedback_id = self.feedback_updates = 0
             if self.checkpoint.exists():
                 state = torch.load(self.checkpoint, map_location="cpu", weights_only=True)
                 if state["format"] != 1 or state["identity"] != identity or state["feature_dim"] != feature_dim:
@@ -83,7 +84,8 @@ class ContinualLearner:
                     samples_seen=self.samples_seen, updates=self.updates,
                     last_loss=self.last_loss, rng=self.rng.get_state(),
                     sleep_cycles=self.sleep_cycles, sleep_updates=self.sleep_updates,
-                    last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at)
+                    last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at,
+                    last_feedback_id=self.last_feedback_id, feedback_updates=self.feedback_updates)
 
     def _restore(self, state):
         self.network.load_state_dict(state["network"])
@@ -96,6 +98,8 @@ class ContinualLearner:
         self.sleep_updates = state.get("sleep_updates", 0)
         self.last_sleep_samples = state.get("last_sleep_samples", 0)
         self.last_sleep_at = state.get("last_sleep_at")
+        self.last_feedback_id = state.get("last_feedback_id", 0)
+        self.feedback_updates = state.get("feedback_updates", 0)
 
     def _save(self):
         fd, filename = tempfile.mkstemp(dir=self.checkpoint.parent, suffix=".tmp")
@@ -119,7 +123,9 @@ class ContinualLearner:
                         checkpoint=str(self.checkpoint), teacher_weights_updated=False,
                         summary_learning=False, verified_accuracy=None,
                         sleep_cycles=self.sleep_cycles, sleep_updates=self.sleep_updates,
-                        last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at)
+                        last_sleep_samples=self.last_sleep_samples, last_sleep_at=self.last_sleep_at,
+                        last_feedback_id=self.last_feedback_id, feedback_updates=self.feedback_updates,
+                        verified_replay_samples=sum(bool(row.get("verified")) for row in self.memory))
 
     def infer(self, features):
         with self._lock, torch.no_grad():
@@ -137,7 +143,14 @@ class ContinualLearner:
         x = torch.stack([row["features"] for row in batch])
         y = torch.tensor([row["targets"] for row in batch], dtype=torch.long)
         output = self.network(x)
-        loss = sum(F.cross_entropy(output[name], y[:, i]) for i, name in enumerate(LABELS))
+        # Partial corrections supervise only the fields the reviewer actually supplied.
+        loss = x.sum() * 0
+        for i, name in enumerate(LABELS):
+            weights = torch.tensor([
+                row.get("mask", [1, 1, 1])[i] * (3.0 if name in row.get("verified", {}) else 1.0)
+                for row in batch
+            ])
+            loss = loss + (F.cross_entropy(output[name], y[:, i], reduction="none") * weights).sum() / weights.sum().clamp_min(1)
         if not torch.isfinite(loss):
             raise ValueError("Non-finite continual learning loss")
         self.optimizer.zero_grad(set_to_none=True)
@@ -172,17 +185,33 @@ class ContinualLearner:
                 self.network.eval()
             return True
 
-    def process(self, features: torch.Tensor, ticket: str, teacher: dict):
+    def process(self, features: torch.Tensor, ticket: str, teacher: dict, *, verified=None, feedback_id=None):
         features = features.detach().to(device="cpu", dtype=torch.float32).reshape(-1).clone()
         if features.numel() != self.feature_dim or not torch.isfinite(features).all():
             raise ValueError("Invalid continual learning features")
-        targets = [LABELS[key].index(teacher[key]) for key in LABELS]
-        key = hashlib.sha256(ticket.strip().casefold().encode("utf-8")).hexdigest()
+        verified = dict(verified or {})
+        for name, value in verified.items():
+            if name not in LABELS or value not in LABELS[name]:
+                raise ValueError("Invalid verified label")
+        key = hashlib.sha256(ticket.strip().encode("utf-8")).hexdigest()
         with self._lock:
+            if feedback_id is not None and feedback_id <= self.last_feedback_id:
+                return dict(trained=False, skip_reason="feedback_already_applied")
+            existing_row = next((row for row in self.memory if row["key"] == key), None)
+            verified = {**(existing_row.get("verified", {}) if existing_row else {}), **verified}
+            labels = {**teacher, **verified}
+            targets = [LABELS[name].index(labels[name]) if name in labels else 0 for name in LABELS]
+            mask = [int(name in labels) for name in LABELS]
+            if not any(mask):
+                raise ValueError("At least one training label is required")
             decision = self.infer(features)
             previous = copy.deepcopy(self._state())
             try:
-                example = {"key": key, "features": features, "targets": targets}
+                if feedback_id is not None:
+                    # Replace old case-folded replay keys from checkpoints predating feedback support.
+                    legacy = hashlib.sha256(ticket.strip().casefold().encode("utf-8")).hexdigest()
+                    self.memory = [row for row in self.memory if row["key"] not in {legacy, key}]
+                example = {"key": key, "features": features, "targets": targets, "mask": mask, "verified": verified}
                 existing = next((i for i, row in enumerate(self.memory) if row["key"] == key), None)
                 if existing is not None:
                     self.memory[existing] = example
@@ -190,7 +219,10 @@ class ContinualLearner:
                     self.memory.append(example)
                 else:
                     # Reservoir replacement preserves a mix of older experiences.
-                    index = int(torch.randint(self.samples_seen + 1, (1,), generator=self.rng))
+                    if feedback_id is not None:
+                        index = next((i for i, row in enumerate(self.memory) if not row.get("verified")), 0)
+                    else:
+                        index = int(torch.randint(self.samples_seen + 1, (1,), generator=self.rng))
                     if index < self.capacity:
                         self.memory[index] = example
                 self.samples_seen += 1
@@ -199,6 +231,9 @@ class ContinualLearner:
                     indices = torch.randperm(len(self.memory), generator=self.rng)[:15].tolist()
                     batch = [example] + [self.memory[i] for i in indices]
                     self._train_batch(batch)
+                if feedback_id is not None:
+                    self.last_feedback_id = feedback_id
+                    self.feedback_updates += 1
                 self._save()
             except Exception:
                 self._restore(previous)

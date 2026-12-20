@@ -92,6 +92,19 @@ CREATE TABLE IF NOT EXISTS triage_cache_audit (
     generated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cache_history ON triage_cache_audit(namespace, cache_key, generated_at DESC);
+
+CREATE TABLE IF NOT EXISTS feedback_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    log_id INTEGER REFERENCES triage_logs(id) ON DELETE SET NULL,
+    ticket_text TEXT NOT NULL,
+    labels TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS verified_labels (
+    ticket_text TEXT PRIMARY KEY,
+    labels TEXT NOT NULL,
+    feedback_id INTEGER NOT NULL REFERENCES feedback_events(id)
+);
 """
 
 
