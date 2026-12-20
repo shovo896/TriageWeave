@@ -14,7 +14,7 @@ def dir_size_mb(path: Path) -> float | None:
 
 def benchmark_engine(engine: QwenTriageEngine, eval_samples: list[dict[str, Any]]) -> dict[str, Any]:
     if not eval_samples:
-        raise ValueError("Eval dataset is empty. Run: python -m scripts.seed_db")
+        raise ValueError("Evaluation dataset is empty. Add eval samples to dataset_samples first.")
 
 
     _ = engine.predict(eval_samples[0]["ticket_text"])

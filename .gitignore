@@ -1,1 +1,8 @@
 /.qodo
+/.venv/
+/.serena/
+__pycache__/
+*.py[cod]
+/data/
+/artifacts/
+/logs/
