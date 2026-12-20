@@ -1,21 +1,33 @@
-# TriageWeave
+<div align="center">
 
-**A customer support inbox that turns incoming messages into clear priorities.**
+# 🧵 TriageWeave
+
+### Every customer message, understood and ready for review.
+
+An AI assisted support inbox powered by Qwen3-0.6B, FastAPI, and SQLite.
 
 [![CI](https://github.com/shovo896/TriageWeave/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/shovo896/TriageWeave/actions/workflows/ci-cd.yml)
+![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)
 
-TriageWeave receives customer tickets, uses **Qwen3-0.6B** to classify each one, and shows the result in a lightweight browser inbox. An agent can confirm or correct the labels. The app keeps an audit trail in SQLite, caches repeat requests, and trains a small student network from new predictions and verified feedback.
+[Get started](#run-locally) · [See an example](#example) · [Explore the API](#api-map)
 
-## At a glance
+</div>
 
-| Capability | What it does |
-| --- | --- |
-| Ticket inbox | Receives customer messages through an API and lets an agent analyze them without retyping. |
-| AI triage | Returns a category, sentiment, urgency, and short summary. |
-| Three-layer cache | Checks memory, SQLite, then recent generation history before running Qwen again. |
-| Continual learning | Updates a small PyTorch classifier from valid Qwen labels; agent corrections become verified training labels. |
-| Idle replay | Consolidates new examples while the running API is idle. |
-| Access control | Protects the inbox and API with admin login, session cookies, and CSRF checks. An optional key allows ticket intake from another service. |
+---
+
+TriageWeave collects support tickets, identifies **category, sentiment, and urgency**, and produces a short summary. Agents work from one browser inbox and can confirm or correct the labels. SQLite stores the tickets and audit trail; a three layer cache speeds up repeat analysis. A small student classifier learns from valid model predictions and verified agent feedback.
+
+## Why it is useful
+
+| | Capability | What it means for an agent |
+| --- | --- | --- |
+| 📥 | **One inbox** | Customer messages arrive through the API. Open and analyze them without retyping. |
+| 🧭 | **Clear priorities** | See the category, sentiment, urgency, and a short summary together. |
+| ⚡ | **Faster repeats** | Memory, SQLite, and recent generation history avoid unnecessary model calls. |
+| 🧠 | **Learns from review** | The student classifier updates from new predictions; corrections provide verified labels. |
+| 🔒 | **Controlled access** | Admin sessions protect the workspace. An optional key can accept incoming tickets. |
 
 ```mermaid
 flowchart LR
@@ -29,6 +41,27 @@ flowchart LR
 ```
 
 Categories are `billing`, `shipping`, `technical`, `refund`, and `general`. Sentiment is `positive`, `neutral`, or `negative`; urgency is `high`, `medium`, or `low`.
+
+## Example
+
+A customer channel sends:
+
+```json
+{"customer_message":"My order has not arrived yet"}
+```
+
+After an agent analyzes the ticket, the result has this shape (illustrative labels and summary):
+
+```json
+{
+  "category": "shipping",
+  "sentiment": "negative",
+  "urgency": "medium",
+  "summary": "The customer says their order has not arrived."
+}
+```
+
+The agent can confirm the labels or correct any field. The app saves that feedback and applies verified labels to future analyses of the same ticket text.
 
 ## Run locally
 
