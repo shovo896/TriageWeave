@@ -2,7 +2,7 @@ services:
   - type: web
     name: smart-ticket-triage
     runtime: docker
-    repo: https://github.com/shovo896/Smart-Customer-Support-Ticket-Triage-API
+    repo: https://github.com/shovo896/TriageWeave
     branch: main
     autoDeploy: false
     healthCheckPath: /health/live
