@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.serena
+.qodo
+__pycache__
+*.pyc
+data
+artifacts
+logs
+tests
+*.md

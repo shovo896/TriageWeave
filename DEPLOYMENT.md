@@ -1,0 +1,29 @@
+# Frontend and deployment
+
+The lightweight frontend is served by FastAPI at `/`. It uses plain HTML, CSS,
+and JavaScript, so there is no Node build or separate frontend server. It calls
+the existing triage and feedback endpoints on the same origin. Start locally
+with `./run_api.ps1`, then visit http://127.0.0.1:8000/.
+
+The GitHub Actions workflow runs the Python tests, Python syntax check, and
+JavaScript syntax check on pull requests and pushes to `main`. After a passing
+`main` build, it triggers Render when the repository secret
+`RENDER_DEPLOY_HOOK_URL` is set. Without that secret, CI still runs and the
+deploy step explicitly skips. This repository does not deploy itself merely
+because the workflow exists; commit and push it to GitHub first.
+
+For Render, create a Blueprint from `render.yaml` or configure a Docker web
+service from this repo with the same settings. Use a compute plan with enough
+memory for PyTorch and the 0.6B Qwen model. Attach the persistent disk at
+`/var/data`; SQLite, learner checkpoints, and the Hugging Face model cache
+must all live there. The free ephemeral filesystem will lose these on redeploy.
+The Docker command uses one worker because the learner checkpoint permits one
+writer and the SQLite disk is attached to one service instance. First startup
+downloads the model and can take several minutes; later restarts use the disk
+cache. Set a Render deploy hook for that service in GitHub's repository secret
+`RENDER_DEPLOY_HOOK_URL` after creating it.
+
+The app is bound to localhost by `run_api.ps1` for local use. The Docker
+container binds to all interfaces for Render. Before exposing customer tickets
+and feedback publicly, add authentication and access controls; this prototype
+currently has neither. Render deployment has not been performed by this setup.

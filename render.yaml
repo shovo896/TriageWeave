@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: smart-ticket-triage
+    runtime: docker
+    repo: https://github.com/shovo896/Smart-Customer-Support-Ticket-Triage-API
+    branch: main
+    autoDeploy: false
+    healthCheckPath: /health
+    disk:
+      name: triage-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: DB_PATH
+        value: /var/data/triage.db
+      - key: CONTINUAL_DIR
+        value: /var/data/continual
+      - key: HF_HOME
+        value: /var/data/huggingface
+      - key: ACTIVE_MODEL_PATH
+        value: Qwen/Qwen3-0.6B
+      - key: CONTINUAL_ENABLED
+        value: "true"
