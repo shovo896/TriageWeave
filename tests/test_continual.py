@@ -105,6 +105,32 @@ class ContinualTests(unittest.TestCase):
             self.assertFalse(extract_json_safely(raw)[1], raw)
         self.assertTrue(extract_json_safely(json.dumps(LABEL))[1])
 
+    def test_sleep_updates_weights_without_inventing_experiences_and_resumes(self):
+        learner = self.learner()
+        self.assertFalse(learner.sleep_replay())
+        learner.process(torch.tensor([1., 2., 3., 4.]), "One ticket", LABEL)
+        before = [p.detach().clone() for p in learner.network.parameters()]
+        self.assertTrue(learner.sleep_replay())
+        self.assertEqual(learner.samples_seen, 1)
+        self.assertEqual(learner.updates, 12)
+        self.assertEqual(learner.sleep_cycles, 1)
+        self.assertTrue(any(not torch.equal(a, b) for a, b in zip(before, learner.network.parameters())))
+        self.assertFalse(learner.sleep_replay())
+        learner.close()
+        restored = self.learner()
+        self.assertEqual(restored.sleep_cycles, 1)
+        self.assertFalse(restored.sleep_replay())
+
+    def test_sleep_checkpoint_failure_rolls_back(self):
+        learner = self.learner()
+        learner.process(torch.ones(4), "One ticket", LABEL)
+        with patch.object(learner, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                learner.sleep_replay()
+        self.assertEqual(learner.updates, 4)
+        self.assertEqual(learner.sleep_cycles, 0)
+        self.assertEqual(learner.last_sleep_samples, 0)
+
     def test_engine_auto_learns_without_changing_teacher_and_persists_audit(self):
         class Tokenizer:
             eos_token_id = 0
