@@ -16,7 +16,7 @@ def benchmark_engine(engine: QwenTriageEngine, eval_samples: list[dict[str, Any]
     if not eval_samples:
         raise ValueError("Eval dataset is empty. Run: python -m scripts.seed_db")
 
-    # Warmup run to avoid cold-start CPU skew
+
     _ = engine.predict(eval_samples[0]["ticket_text"])
 
     latencies, tps_list = [], []
